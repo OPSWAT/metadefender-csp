@@ -7,6 +7,7 @@ resource "aws_placement_group" "metadefender_group" {
 }
 
 data "aws_ami" "ami" {
+  count       = var.AMI_ID == "" ? 1 : 0
   most_recent = true
   owners      = ["aws-marketplace"]
 
@@ -16,24 +17,8 @@ data "aws_ami" "ami" {
   }
 }
 
-data "template_file" "mdss_user_data_script" {
-  count = var.DEPLOY_MDSS && (var.DEPLOY_MDSS_DOCUMENTDB || var.DEPLOY_MDSS_AMAZONMQ || var.DEPLOY_MDSS_ELASTICACHE) ? 1 : 0
-  template = <<-EOT
-    #!/bin/bash
-    
-    %{ if var.MDSS_DOCUMENTDB_SECRET_ARN != null }
-    aws secretsmanager get-secret-value --secret-id ${var.MDSS_DOCUMENTDB_SECRET_ARN} --region ${var.MD_REGION} --query SecretString --output text | jq -r '.mongo_uri' | awk '{print "MONGO_URL="$0}' >> /etc/mdss/customer.env
-    %{ endif }
-    %{ if var.MDSS_AMAZONMQ_SECRET_ARN != null }
-    aws secretsmanager get-secret-value --secret-id ${var.MDSS_AMAZONMQ_SECRET_ARN} --query SecretString --output text --region ${var.MD_REGION} | jq -r '.uri' | awk '{print "RABBITMQ_URI="$0}' >> /etc/mdss/customer.env
-    %{ endif }
-    %{ if var.MDSS_ELASTICACHE_SECRET_ARN != null }
-    aws secretsmanager get-secret-value --secret-id ${var.MDSS_ELASTICACHE_SECRET_ARN} --query SecretString --output text --region ${var.MD_REGION} | jq -r '.uri' | awk '{print "CACHE_SERVICE_URI="$0}' >> /etc/mdss/customer.env
-    %{ endif }
-    sudo docker rm -f $(docker ps -a -q)
-    sudo mdss -c start
-    touch /etc/mdss/finished_user_data
-  EOT
+locals {
+  ami_id = var.AMI_ID != "" ? var.AMI_ID : data.aws_ami.ami[0].id
 }
 
 data "template_file" "core_icap_user_data" {
@@ -50,11 +35,11 @@ data "template_file" "core_icap_user_data" {
 
 resource "aws_launch_template" "template" {
   name_prefix   = "${var.APP_NAME}-template"
-  image_id      = data.aws_ami.ami.id
+  image_id      = local.ami_id
   instance_type = var.INSTANCE_TYPE 
   vpc_security_group_ids = [var.SG_ID]
   # Inline user_data script (optional)
-  user_data = var.DEPLOY_MDSS && (var.DEPLOY_MDSS_DOCUMENTDB || var.DEPLOY_MDSS_AMAZONMQ || var.DEPLOY_MDSS_ELASTICACHE) ? base64encode(data.template_file.mdss_user_data_script[0].rendered) : var.DEPLOY_CORE || var.DEPLOY_ICAP ? base64encode(data.template_file.core_icap_user_data[0].rendered) : null
+  user_data = var.DEPLOY_CORE || var.DEPLOY_ICAP ? base64encode(data.template_file.core_icap_user_data[0].rendered) : null
 
   block_device_mappings {
     device_name = "/dev/xvda"
@@ -65,8 +50,9 @@ resource "aws_launch_template" "template" {
     }
   }
 
+  # Kept empty: removing the block would plan a change on existing launch templates
   iam_instance_profile {
-    arn = var.DEPLOY_MDSS && (var.DEPLOY_MDSS_DOCUMENTDB || var.DEPLOY_MDSS_AMAZONMQ || var.DEPLOY_MDSS_ELASTICACHE) ? var.MDSS_IAM_INSTANCE_PROFILE_ARN : null
+    arn = null
   }
 
 }
@@ -121,7 +107,7 @@ resource "aws_lb_target_group" "lb-target" {
   protocol = "TCP"
   vpc_id = var.VPC_ID
   health_check {
-    path    = var.DEPLOY_MDSS ? "/" : "/readyz"
+    path    = "/readyz"
     matcher = 200
   }
 
@@ -149,11 +135,11 @@ resource "aws_lb_listener" "alb-target-listener-core" {
 resource "aws_autoscaling_group" "asg" {
   count                     = var.AUTOSCALING ? 1 : 0
   name                      = "${var.ENV_NAME}-${var.APP_NAME}-asg"
-  max_size                  = 2
-  min_size                  = 0
+  max_size                  = var.ASG_MAX_SIZE
+  min_size                  = var.ASG_MIN_SIZE
   health_check_grace_period = 300
   health_check_type         = "EC2"
-  desired_capacity          = 1
+  desired_capacity          = var.ASG_DESIRED_CAPACITY
   force_delete              = true
   vpc_zone_identifier       = var.PRIV_SUBNET_IDS
   target_group_arns = [aws_lb_target_group.lb-target[0].arn]
@@ -169,7 +155,7 @@ resource "aws_autoscaling_group" "asg" {
   }
 
   dynamic "initial_lifecycle_hook" {
-    for_each = var.DEPLOY_MDSS || !var.LICENSE_AUTOMATION_LAMBDA ? [] : [1]
+    for_each = var.LICENSE_AUTOMATION_LAMBDA ? [1] : []
     content{
       name                 = "initial_hook"
       default_result       = "ABANDON"

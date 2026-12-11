@@ -91,14 +91,14 @@
     default = true
   }
 
-  variable "DEPLOY_MDSS_DOCUMENTDB" {
+  variable "DEPLOY_MDSS_POSTGRES" {
     type = bool
     default = false
   }
 
-  variable "MDSS_DOCUMENTDB_INSTANCE_CLASS" {
+  variable "MDSS_POSTGRES_INSTANCE_CLASS" {
     type = string
-    default = "db.r5.large"
+    default = "db.m7g.4xlarge"
   }
 
   variable "DEPLOY_MDSS_AMAZONMQ" {
@@ -108,7 +108,7 @@
 
   variable "MDSS_AMAZONMQ_INSTANCE_TYPE" {
     type = string
-    default = "mq.m5.large"
+    default = "mq.m7g.large"
   }
   
   variable "DEPLOY_MDSS_ELASTICACHE" {

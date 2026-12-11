@@ -51,18 +51,6 @@
     type    = bool
     default = "false"  
   }
-  variable "DEPLOY_MDSS" {
-    type    = bool
-    default = "false"  
-  }
-  variable "DEPLOY_MDSS_COSMOSDB" {
-    type = bool
-    default = false
-  }
-  variable "MDSS_COSMOSDB_ENDPOINT" {
-    type    = string
-    default = "" 
-  }
   variable "INSTANCE_TYPE" {
     type    = string
     default = "" 
@@ -96,6 +84,3 @@
     type    = string
     default = ""
   }
-
-
-

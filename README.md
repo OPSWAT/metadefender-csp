@@ -40,7 +40,7 @@ The main goal of this project is to develop the code to automate the creation of
 
 - AWS
 - Azure
-- GCP ( On RoadMap)
+- GCP (MetaDefender Storage Security)
 
 <!-- GETTING STARTED -->
 ## Getting Started

@@ -1,0 +1,112 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Self-managed StackSet roles for testing the MDSS spoke StackSet in a single account, without
+  AWS Organizations. Deploy once in the account that will hold the StackSet. The execution role is
+  scoped to the services the spoke template uses instead of AdministratorAccess.
+
+Parameters:
+  AdministrationAccountId:
+    Type: String
+    Default: ""
+    Description: >-
+      Account that administers the StackSet. Leave empty to use this account (single-account test).
+    AllowedPattern: "^([0-9]{12})?$"
+  PackageBucketName:
+    Type: String
+    Description: >-
+      Bucket holding registrar.zip. CloudFormation fetches Lambda code with the execution role's
+      credentials, so the role needs read access to the package objects.
+    MinLength: 3
+
+Conditions:
+  UseOwnAccount: !Equals [!Ref AdministrationAccountId, ""]
+
+Resources:
+  AdministrationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: AWSCloudFormationStackSetAdministrationRole
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudformation.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: AssumeExecutionRole
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: sts:AssumeRole
+                Resource: !Sub "arn:${AWS::Partition}:iam::*:role/AWSCloudFormationStackSetExecutionRole"
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: AWSCloudFormationStackSetExecutionRole
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !If
+                - UseOwnAccount
+                - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+                - !Sub "arn:${AWS::Partition}:iam::${AdministrationAccountId}:root"
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: MdssSpokeStackResources
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: CloudFormation
+                Effect: Allow
+                Action: cloudformation:*
+                Resource: "*"
+              - Sid: SpokeIam
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:DeleteRole
+                  - iam:GetRole
+                  - iam:UpdateRole
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:PutRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:GetRolePolicy
+                  - iam:AttachRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:PassRole
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:iam::*:role/mdss-*"
+              - Sid: ReadPackage
+                Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${PackageBucketName}/*"
+              - Sid: SpokeServices
+                Effect: Allow
+                Action:
+                  - lambda:*
+                  - events:*
+                  - sqs:*
+                  - logs:*
+                  - secretsmanager:*
+                  - s3:GetBucketNotification
+                  - s3:PutBucketNotification
+                  - s3:GetBucketTagging
+                  - s3:ListAllMyBuckets
+                  - s3:GetBucketLocation
+                Resource: "*"
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+
+Outputs:
+  AdministrationRoleArn:
+    Value: !GetAtt AdministrationRole.Arn
+  ExecutionRoleName:
+    Value: !Ref ExecutionRole

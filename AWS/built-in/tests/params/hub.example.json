@@ -1,0 +1,15 @@
+[
+  { "ParameterKey": "VpcId", "ParameterValue": "vpc-0123456789abcdef0" },
+  { "ParameterKey": "SubnetId", "ParameterValue": "subnet-0123456789abcdef0" },
+  { "ParameterKey": "AssociatePublicIp", "ParameterValue": "false" },
+  { "ParameterKey": "WebAccessCidr", "ParameterValue": "10.0.0.0/8" },
+  { "ParameterKey": "SshAccessCidr", "ParameterValue": "" },
+  { "ParameterKey": "KeyName", "ParameterValue": "" },
+  { "ParameterKey": "CoreAccessCidr", "ParameterValue": "" },
+  { "ParameterKey": "CorePort", "ParameterValue": "8008" },
+  { "ParameterKey": "InstanceType", "ParameterValue": "m5.xlarge" },
+  { "ParameterKey": "RootVolumeSizeGiB", "ParameterValue": "100" },
+  { "ParameterKey": "AmiIdOverride", "ParameterValue": "" },
+  { "ParameterKey": "SpokeRoleName", "ParameterValue": "mdss-spoke-access" },
+  { "ParameterKey": "HubRoleName", "ParameterValue": "mdss-hub-instance" }
+]

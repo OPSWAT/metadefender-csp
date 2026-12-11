@@ -1,0 +1,215 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  MetaDefender Storage Security (MDSS) hub for the AWS Built-in package: one EC2 instance from the
+  "MetaDefender Storage Security (BYOL AMI)" Marketplace listing, in an existing VPC, with an
+  instance role scoped to the spoke roles, IMDSv2 enforced, an encrypted root volume and security
+  group rules that never default to 0.0.0.0/0.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Network }
+        Parameters: [VpcId, SubnetId, AssociatePublicIp, WebAccessCidr, SshAccessCidr, KeyName, CoreAccessCidr, CorePort]
+      - Label: { default: Instance }
+        Parameters: [InstanceType, RootVolumeSizeGiB, AmiIdOverride]
+      - Label: { default: Spoke trust }
+        Parameters: [SpokeRoleName, HubRoleName]
+    ParameterLabels:
+      WebAccessCidr: { default: CIDR allowed to reach the MDSS console (HTTPS) }
+      SshAccessCidr: { default: CIDR allowed to SSH (leave empty to disable SSH; use Session Manager) }
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: Existing VPC for the MDSS instance.
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Subnet in that VPC. A private subnet with a NAT route is recommended.
+  AssociatePublicIp:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Give the instance a public IP. Only for public subnets and demos.
+  WebAccessCidr:
+    Type: String
+    Description: CIDR that may reach the MDSS console on 443, for example the corporate range or the VPC CIDR.
+    AllowedPattern: "^(\\d{1,3}\\.){3}\\d{1,3}/\\d{1,2}$"
+    ConstraintDescription: Must be an IPv4 CIDR such as 10.0.0.0/16.
+  SshAccessCidr:
+    Type: String
+    Default: ""
+    Description: CIDR that may SSH to the instance. Empty disables port 22 (AWS Systems Manager Session Manager still works). 0.0.0.0/0 is rejected.
+    AllowedPattern: "^((\\d{1,3}\\.){3}\\d{1,3}/([1-9]|[12]\\d|3[0-2]))?$"
+    ConstraintDescription: An IPv4 CIDR with a prefix length of 1 to 32, or empty. /0 is not allowed on port 22.
+  CoreAccessCidr:
+    Type: String
+    Default: ""
+    Description: CIDR of a separate MetaDefender Core the hub must reach on CorePort. Empty adds no egress rule (Core on 443 is already covered).
+    AllowedPattern: "^((\\d{1,3}\\.){3}\\d{1,3}/\\d{1,2})?$"
+  CorePort:
+    Type: Number
+    Default: 8008
+    MinValue: 1
+    MaxValue: 65535
+  KeyName:
+    Type: String
+    Default: ""
+    Description: EC2 key pair name. Empty means no key pair; access through Session Manager.
+  InstanceType:
+    Type: String
+    Default: m5.xlarge
+    AllowedValues: [t3.xlarge, t3.2xlarge, m5.xlarge, m5.2xlarge, m5.4xlarge, m6i.xlarge, m6i.2xlarge, m6i.4xlarge, c5a.4xlarge]
+    Description: See the MDSS sizing guide. 4 vCPU and 16 GiB is the minimum.
+  RootVolumeSizeGiB:
+    Type: Number
+    Default: 100
+    MinValue: 50
+    MaxValue: 2000
+  AmiIdOverride:
+    Type: String
+    Default: ""
+    Description: >-
+      AMI ID of a newer MDSS BYOL release, if the mapping below is behind. Resolve with:
+      aws ec2 describe-images --owners aws-marketplace --filters Name=product-code,Values=3mup1qubt6hwmup405eljau0k
+      --query 'sort_by(Images,&CreationDate)[-1].ImageId'
+    AllowedPattern: "^(ami-[0-9a-f]{8,17})?$"
+  SpokeRoleName:
+    Type: String
+    Default: mdss-spoke-access
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,48}$"
+    Description: Base name of the roles created by mdss-spoke.yaml (one per region, named <base>-<region>); the hub may assume only those.
+  HubRoleName:
+    Type: String
+    Default: mdss-hub-instance
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
+
+Mappings:
+  # MetaDefender Storage Security (BYOL AMI), product code 3mup1qubt6hwmup405eljau0k, release 4.6.1.
+  # Updated by the AWS Marketplace image workflow in md-storage-security after every release.
+  RegionAmi:
+    eu-central-1: { Ami: ami-01fac6aabf7fe3207 }
+    us-east-1: { Ami: ami-0c5ae87bf57fe52de }
+
+Conditions:
+  HasSsh: !Not [!Equals [!Ref SshAccessCidr, ""]]
+  HasCore: !Not [!Equals [!Ref CoreAccessCidr, ""]]
+  HasKey: !Not [!Equals [!Ref KeyName, ""]]
+  HasAmiOverride: !Not [!Equals [!Ref AmiIdOverride, ""]]
+  PublicIp: !Equals [!Ref AssociatePublicIp, "true"]
+
+Resources:
+  HubRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref HubRoleName
+      Description: MDSS hub instance role (AWS Built-in package)
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/CloudWatchAgentServerPolicy"
+      Policies:
+        - PolicyName: mdss-assume-spoke-roles
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: AssumeSpokeRolesOnly
+                Effect: Allow
+                Action: sts:AssumeRole
+                Resource: !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}-*"
+        - PolicyName: mdss-read-own-secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadMdssSecrets
+                Effect: Allow
+                Action: [secretsmanager:GetSecretValue, secretsmanager:DescribeSecret]
+                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:mdss/*"
+              - Sid: DecryptSecretsThroughSecretsManager
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "secretsmanager.${AWS::Region}.amazonaws.com"
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+        - { Key: "mdss:component", Value: hub }
+
+  HubInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: !Ref HubRoleName
+      Roles: [!Ref HubRole]
+
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: MDSS hub. HTTPS from WebAccessCidr, optional SSH from SshAccessCidr, no other ingress.
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: !Ref WebAccessCidr, Description: MDSS console and API }
+        - !If
+          - HasSsh
+          - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref SshAccessCidr, Description: SSH }
+          - !Ref AWS::NoValue
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: "AWS APIs, OPSWAT activation and engine updates, spoke S3" }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: "OS package repositories" }
+        - !If
+          - HasCore
+          - { IpProtocol: tcp, FromPort: !Ref CorePort, ToPort: !Ref CorePort, CidrIp: !Ref CoreAccessCidr, Description: "Separate MetaDefender Core" }
+          - !Ref AWS::NoValue
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+        - { Key: Name, Value: !Sub "${AWS::StackName}-mdss-hub" }
+
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !If [HasAmiOverride, !Ref AmiIdOverride, !FindInMap [RegionAmi, !Ref "AWS::Region", Ami]]
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref HubInstanceProfile
+      KeyName: !If [HasKey, !Ref KeyName, !Ref "AWS::NoValue"]
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required   # IMDSv2 only
+        HttpPutResponseHopLimit: 2   # MDSS runs in containers; the SDK inside needs one extra hop
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: !Ref RootVolumeSizeGiB
+            Encrypted: true
+            DeleteOnTermination: true
+      NetworkInterfaces:
+        - DeviceIndex: 0
+          SubnetId: !Ref SubnetId
+          GroupSet: [!Ref SecurityGroup]
+          AssociatePublicIpAddress: !If [PublicIp, true, false]
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-mdss-hub" }
+        - { Key: "mdss:managed", Value: "true" }
+        - { Key: "mdss:component", Value: hub }
+
+Outputs:
+  InstanceId:
+    Value: !Ref Instance
+  PrivateIp:
+    Value: !GetAtt Instance.PrivateIp
+  PublicIp:
+    Condition: PublicIp
+    Value: !GetAtt Instance.PublicIp
+  MdssUrl:
+    Description: Pass as MdssUrl to the spoke stacks (use the private IP or a DNS name reachable from the spoke Lambdas).
+    Value: !Sub "https://${Instance.PrivateIp}"
+  HubRoleArn:
+    Description: Pass as HubRoleArn to every mdss-spoke.yaml stack and to the StackSet.
+    Value: !GetAtt HubRole.Arn
+    Export: { Name: !Sub "${AWS::StackName}-HubRoleArn" }
+  SecurityGroupId:
+    Value: !Ref SecurityGroup

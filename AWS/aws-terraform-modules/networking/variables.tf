@@ -19,7 +19,7 @@
     type = bool
     default = false
   }
-  variable "DEPLOY_MDSS_DOCUMENTDB" {
+  variable "DEPLOY_MDSS_POSTGRES" {
     type = bool
     default = false
   }

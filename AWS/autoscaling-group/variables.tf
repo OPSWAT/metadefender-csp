@@ -90,14 +90,14 @@
     default = false
   }
 
-  variable "DEPLOY_MDSS_DOCUMENTDB" {
+  variable "DEPLOY_MDSS_POSTGRES" {
     type = bool
     default = false
   }
 
-  variable "MDSS_DOCUMENTDB_INSTANCE_CLASS" {
+  variable "MDSS_POSTGRES_INSTANCE_CLASS" {
     type = string
-    default = "db.r5.large"
+    default = "db.m7g.4xlarge"
   }
 
   variable "DEPLOY_MDSS_AMAZONMQ" {
@@ -107,7 +107,7 @@
 
   variable "MDSS_AMAZONMQ_INSTANCE_TYPE" {
     type = string
-    default = "mq.m5.large"
+    default = "mq.m7g.large"
   }
   
   variable "DEPLOY_MDSS_ELASTICACHE" {
@@ -123,6 +123,11 @@
   variable "MDSS_PRODUCT_ID" {
     type    = string
     default = "3mup1qubt6hwmup405eljau0k"
+  }
+  # Your own MDSS image instead of the AWS Marketplace one; empty uses MDSS_PRODUCT_ID
+  variable "MDSS_AMI_ID" {
+    type    = string
+    default = ""
   }
   variable "MDSS_PORT" {
     type = number
@@ -141,4 +146,54 @@
   variable "PUBLIC_ENVIRONMENT" {
     type = bool
     default = true
+  }
+  # Fixed size: start with one machine, which runs the first-time setup, then raise it
+  variable "MDSS_INSTANCES" {
+    type    = number
+    default = 1
+  }
+  # First-time setup: register the administrator and activate the license. Empty key = set up MDSS by hand.
+  variable "MDSS_ACTIVATION_KEY" {
+    type      = string
+    default   = ""
+    sensitive = true
+  }
+  variable "MDSS_ADMIN_USER" {
+    type    = string
+    default = "admin"
+  }
+  variable "MDSS_ADMIN_EMAIL" {
+    type    = string
+    default = ""
+  }
+  # /api/readyz exists from MDSS 4.7.0; use /api/health for older images
+  variable "MDSS_LB_HEALTH_PATH" {
+    type    = string
+    default = "/api/readyz"
+  }
+
+  # Replace an instance whose own /api/health stopped answering
+  variable "MDSS_REPLACE_UNHEALTHY" {
+    type    = bool
+    default = true
+  }
+  # Seconds a new instance has to start MDSS before it can be replaced
+  variable "MDSS_HEALTH_GRACE_PERIOD" {
+    type    = number
+    default = 600
+  }
+
+  # Spot capacity for the instances above MDSS_ON_DEMAND_BASE
+  variable "MDSS_SPOT_ENABLED" {
+    type    = bool
+    default = false
+  }
+  variable "MDSS_ON_DEMAND_BASE" {
+    type    = number
+    default = 1
+  }
+  # More instance types make Spot capacity easier to find; empty uses the group's instance type only
+  variable "MDSS_SPOT_INSTANCE_TYPES" {
+    type    = list(string)
+    default = []
   }

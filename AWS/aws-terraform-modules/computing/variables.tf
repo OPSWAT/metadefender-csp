@@ -14,6 +14,11 @@
     type    = string
     default = "ani6v4vb5z4t87cymrfg3m451"
   }
+  # Empty: the newest AWS Marketplace image of PRODUCT_ID
+  variable "AMI_ID" {
+    type    = string
+    default = ""
+  }
   variable "SG_ID" {
     type    = string
     default = ""
@@ -87,35 +92,15 @@
     type    = bool
     default = "false"  
   }
-  variable "DEPLOY_MDSS" {
-    type    = bool
-    default = "false"  
+  variable "ASG_MIN_SIZE" {
+    type    = number
+    default = 0
   }
-  variable "DEPLOY_MDSS_AMAZONMQ" {
-    type    = bool
-    default = "false" 
+  variable "ASG_MAX_SIZE" {
+    type    = number
+    default = 2
   }
-  variable "MDSS_AMAZONMQ_SECRET_ARN" {
-    type    = string
-    default = "" 
-  }
-   variable "DEPLOY_MDSS_DOCUMENTDB" {
-    type    = bool
-    default = "false" 
-  }
-  variable "MDSS_DOCUMENTDB_SECRET_ARN" {
-    type    = string
-    default = "" 
-  }
-  variable "DEPLOY_MDSS_ELASTICACHE" {
-    type    = bool
-    default = "false" 
-  }
-  variable "MDSS_ELASTICACHE_SECRET_ARN" {
-    type    = string
-    default = "" 
-  }
-  variable "MDSS_IAM_INSTANCE_PROFILE_ARN" {
-    type = string
-    default = ""
+  variable "ASG_DESIRED_CAPACITY" {
+    type    = number
+    default = 1
   }

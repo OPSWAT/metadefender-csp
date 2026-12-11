@@ -53,6 +53,8 @@ resource "aws_secretsmanager_secret_version" "redis_secret_version" {
   secret_id     = aws_secretsmanager_secret.redis_secret.id
   secret_string = jsonencode({
   auth_token    = random_password.redis_auth_token.result
-  uri           = "${aws_elasticache_replication_group.redis_cluster.primary_endpoint_address}:${aws_elasticache_replication_group.redis_cluster.port},user=default,password=${random_password.redis_auth_token.result},syncTimeout=10000,ssl=True"
+  host          = aws_elasticache_replication_group.redis_cluster.primary_endpoint_address
+  port          = aws_elasticache_replication_group.redis_cluster.port
+  uri           ="${aws_elasticache_replication_group.redis_cluster.primary_endpoint_address}:${aws_elasticache_replication_group.redis_cluster.port},user=default,password=${random_password.redis_auth_token.result},syncTimeout=10000,ssl=True"
   })
 }

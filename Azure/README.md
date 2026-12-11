@@ -29,6 +29,30 @@ Recommended for enterprise production setups needing:
 - Consistency via a shared VM image
 Guided by the "VM Scale Set – MetaDefender Core" deployment [instructions](https://www.opswat.com/docs/mdcore/cloud-deployment/vm-scale-set-deployment?utm_source=chatgpt.com)
 
+### MetaDefender Storage Security managed services
+Both deployments can run MetaDefender Storage Security with Azure managed services instead of the PostgreSQL, Redis and RabbitMQ on the VM:
+
+| Variable | Service |
+| --- | --- |
+| `DEPLOY_MDSS_POSTGRES` | Azure Database for PostgreSQL flexible server 17 in a delegated subnet, with the `MDSS` database |
+| `DEPLOY_MDSS_REDIS` | Azure Managed Redis behind a private endpoint, TLS only (port 10000) |
+| `DEPLOY_MDSS_RABBITMQ` | RabbitMQ on CloudAMQP (AMQPS). Azure has no managed AMQP 0-9-1 broker. Needs `CLOUDAMQP_API_KEY`. The broker is in `MD_REGION` unless `MDSS_CLOUDAMQP_REGION` names another, as `<cloud>::<region>` |
+
+On first boot the VM adds the connection details to `/etc/mdss/customer.env`, with `DISABLED_SERVICES` listing the services it no longer runs, then starts MDSS. The details travel in the VM custom data, which cloud-init runs, so restrict who can read the VM configuration.
+
+### MDSS group scaling and first-time setup
+
+Every MDSS instance in the scale set runs all MDSS services, and they share the PostgreSQL, Redis and RabbitMQ above, so set all three variables to `true`.
+
+- **First-time setup.** Set `MDSS_ACTIVATION_KEY` and `MDSS_ADMIN_EMAIL`. The first instance waits for MDSS, registers the administrator (`MDSS_ADMIN_USER`, with a generated password in the `MDSS_ADMIN_PASSWORD` output), accepts the EULA, activates the license online and finishes onboarding through the MDSS API (`mdss-onboarding.sh`, log in `/var/log/mdss-onboarding.log`). Later instances find the setup in the shared database and only start MDSS. MetaDefender Core is not needed for this; add it later in the web interface. Leave the key empty to set MDSS up in the web interface instead.
+- **One license for the scale set.** The license is stored in the shared database, so one activation covers every instance. Never deactivate it when an instance is removed: that unlicenses all of them.
+- **Size.** The scale set keeps a fixed number of instances. Start with `NUMBER_INSTANCES_MDSS = 1`, which runs the first-time setup; Terraform ignores later changes to the instance count, so resize it with `az vmss scale`. There is no scaling policy: the MDSS services already adjust their own concurrency to the CPU and memory they have, so CPU use stays high whenever there is work and says nothing about whether another instance would help. Add instances when the services report CPU or memory as their limit (`/api/healthz`, administrators only); when MetaDefender Core is the limit, more MDSS instances do not scan faster.
+- **Health checks.** The load balancer checks `MDSS_LB_HEALTH_PATH` every 10 seconds: `/api/readyz` from MDSS 4.7.0, `/api/health` on older images. An instance leaves rotation after 3 failed checks (30 seconds).
+- **Replacement.** Automatic instance repairs replace an instance only when the Application Health extension finds `/api/health` failing 3 times in a row, 30 seconds apart, and not during the first 30 minutes of a new instance. The load balancer's check plays no part in this, so an outage of a shared service takes instances out of rotation but never replaces every instance at once.
+- **Spot.** Off by default. With `MDSS_SPOT_ENABLED = true` the first `MDSS_ON_DEMAND_BASE` instances keep regular priority and every instance above them is a Spot VM, deleted when Azure evicts it. Every instance runs all MDSS services, so keep at least one instance off Spot. When a Spot instance is reclaimed, the scans waiting or in progress on it are picked up by the remaining instances, and a remediation in progress on it can be reported as Failed.
+- **Sessions.** The load balancer keeps each client on one instance (client IP affinity), which the MDSS web interface needs.
+- **Upgrades.** Never run two MDSS versions against the same database: scale to 0, change the image, then scale back up so one instance runs the migrations first.
+
 ## 📘 Usage Guide
 
 ### 🟦 Single VM

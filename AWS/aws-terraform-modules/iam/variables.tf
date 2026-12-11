@@ -8,7 +8,7 @@ variable "APP_NAME" {
   type        = string
 }
 
-variable "DEPLOY_MDSS_DOCUMENTDB" {
+variable "DEPLOY_MDSS_POSTGRES" {
   type    = bool
   default = false
 }
@@ -21,7 +21,7 @@ variable "DEPLOY_MDSS_ELASTICACHE" {
   default = false
 }
 
-variable "MDSS_DOCUDB_ARN" {
+variable "MDSS_POSTGRES_ARN" {
     type = string
     default = ""
 }
@@ -32,4 +32,18 @@ variable "MDSS_AMAZONMQ_ARN" {
 variable "MDSS_ELASTICACHE_ARN" {
     type = string
     default = ""
+}
+variable "DEPLOY_MDSS_ONBOARDING" {
+  type    = bool
+  default = false
+}
+variable "MDSS_ONBOARDING_ARN" {
+  type    = string
+  default = null
+}
+
+# AutoScaling group whose instances may report themselves unhealthy; empty for none
+variable "HEALTH_REPORT_ASG_NAME" {
+  type    = string
+  default = ""
 }

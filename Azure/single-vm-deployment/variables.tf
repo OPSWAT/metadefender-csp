@@ -104,9 +104,49 @@
     type = bool
     default = true
   }
-  variable "DEPLOY_MDSS_COSMOSDB" {
+  variable "DEPLOY_MDSS_POSTGRES" {
     type = bool
     default = false
+  }
+  variable "DEPLOY_MDSS_REDIS" {
+    type = bool
+    default = false
+  }
+  variable "DEPLOY_MDSS_RABBITMQ" {
+    type = bool
+    default = false
+  }
+  # 16 vCPU and 512 GiB, the General System Requirements minimum for an advanced deployment
+  variable "MDSS_POSTGRES_SKU_NAME" {
+    type    = string
+    default = "GP_Standard_D16ds_v5"
+  }
+  variable "MDSS_POSTGRES_STORAGE_MB" {
+    type    = number
+    default = 524288
+  }
+  variable "MDSS_REDIS_SKU_NAME" {
+    type    = string
+    default = "Balanced_B5"
+  }
+  # A replica on a second node; false = one node, for tests only
+  variable "MDSS_REDIS_HIGH_AVAILABILITY" {
+    type    = bool
+    default = true
+  }
+  variable "MDSS_CLOUDAMQP_PLAN" {
+    type    = string
+    default = "bunny-1"
+  }
+  # CloudAMQP region as <cloud>::<region>, e.g. azure-arm::westeurope; empty = MD_REGION
+  variable "MDSS_CLOUDAMQP_REGION" {
+    type    = string
+    default = ""
+  }
+  variable "CLOUDAMQP_API_KEY" {
+    type      = string
+    default   = ""
+    sensitive = true
   }
 
   variable "MDSS_PRODUCT_ID" {

@@ -1,0 +1,55 @@
+# cfn-guard 3 rules for the MDSS AWS Built-in package. They encode the checklist items the
+# templates must keep satisfying: IMDSv2, encrypted volumes, no 0.0.0.0/0 on 22 or 3389,
+# secrets only through Secrets Manager, no AdministratorAccess and the mdss:managed tag on
+# every resource so cleanup finds it.
+
+let instances = Resources.*[ Type == 'AWS::EC2::Instance' ]
+let sgs = Resources.*[ Type == 'AWS::EC2::SecurityGroup' ]
+let functions = Resources.*[ Type == 'AWS::Lambda::Function' ]
+let roles = Resources.*[ Type == 'AWS::IAM::Role' ]
+let taggable = Resources.*[ Type in ['AWS::IAM::Role', 'AWS::EC2::Instance', 'AWS::EC2::SecurityGroup', 'AWS::Lambda::Function', 'AWS::SQS::Queue', 'AWS::SecretsManager::Secret'] ]
+
+rule imdsv2_required when %instances !empty {
+    %instances.Properties.MetadataOptions.HttpTokens == 'required'
+        <<every EC2 instance must enforce IMDSv2>>
+}
+
+rule root_volume_encrypted when %instances !empty {
+    %instances.Properties.BlockDeviceMappings[*].Ebs.Encrypted == true
+        <<EBS volumes must be encrypted>>
+}
+
+rule no_world_ssh_rdp when %sgs !empty {
+    let open = %sgs.Properties.SecurityGroupIngress[ CidrIp == '0.0.0.0/0' ]
+    when %open !empty {
+        %open.FromPort != 22
+            <<port 22 must not be open to 0.0.0.0/0>>
+        %open.FromPort != 3389
+            <<port 3389 must not be open to 0.0.0.0/0>>
+    }
+}
+
+rule lambda_no_plain_secret when %functions !empty {
+    let plain = %functions.Properties.Environment.Variables[ keys == /^(APIKEY|API_KEY|MDSS_API_KEY|MDSSAPIKEY)$/ ]
+    %plain empty
+        <<secrets reach Lambdas only through Secrets Manager (SECRET_ARN), never as environment variables>>
+}
+
+rule roles_no_admin_managed_policy when %roles !empty {
+    let arns = %roles.Properties.ManagedPolicyArns[*]
+    when %arns !empty {
+        %arns {
+            when this is_string {
+                this != /AdministratorAccess/
+                    <<no role may carry AdministratorAccess>>
+            }
+        }
+    }
+}
+
+rule mdss_managed_tag when %taggable !empty {
+    %taggable {
+        some Properties.Tags[*].Key == 'mdss:managed'
+            <<every resource carries the mdss:managed tag>>
+    }
+}

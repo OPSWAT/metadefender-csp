@@ -6,13 +6,9 @@
     type = list(string)
     default = []
   }
-  variable "DEPLOY_MDSS_DOCUMENTDB" {
-    type    = bool
-    default = false
-  }
   variable "MDSS_AMAZONMQ_INSTANCE_TYPE" {
     type    = string
-    default = "mq.m5.large"
+    default = "mq.m7g.large"
   }
   variable "SG_ID" {
     type    = string

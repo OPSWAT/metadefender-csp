@@ -29,7 +29,9 @@ DEPLOY_MDSS             = false		# true to deploy MetaDefender Storage Security 
 MDSS_PRODUCT_ID         = "3mup1qubt6hwmup405eljau0k" # MetaDefender Storage Security LINUX ID in AWS Marketplace  
 MDSS_INSTANCE_TYPE      = "c5.2xlarge"   # Instance type for MetaDefender Storage Security
 
-DEPLOY_MDSS_DOCUMENTDB  = false  # true to deploy  MetaDefender Storage Security with a managed instance of Amazon DocumentDB
-MDSS_DOCUMENTDB_INSTANCE_CLASS = "db.r5.large"
+DEPLOY_MDSS_POSTGRES  = false  # true to deploy  MetaDefender Storage Security with a managed Amazon RDS for PostgreSQL
+MDSS_POSTGRES_INSTANCE_CLASS = "db.m7g.4xlarge" # 16 vCPU, the General System Requirements minimum
 DEPLOY_MDSS_ELASTICACHE = false  # true to deploy  MetaDefender Storage Security with a managed instance of Elasticache Redis
 MDSS_ELASTICACHE_NODE_TYPE = "cache.m5.large"
+DEPLOY_MDSS_AMAZONMQ    = false  # true to deploy  MetaDefender Storage Security with a managed Amazon MQ for RabbitMQ
+MDSS_AMAZONMQ_INSTANCE_TYPE = "mq.m7g.large"

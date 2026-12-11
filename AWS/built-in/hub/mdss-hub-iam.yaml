@@ -1,0 +1,92 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  MetaDefender Storage Security (MDSS) hub IAM role and instance profile for the AWS Built-in
+  package. Attach the instance profile to the EC2 instance that runs MDSS (new or existing).
+  The role can only assume the spoke roles created by mdss-spoke.yaml in member accounts and read
+  the MDSS secrets of this account.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Spoke trust }
+        Parameters: [SpokeRoleName]
+      - Label: { default: Naming }
+        Parameters: [HubRoleName]
+
+Parameters:
+  SpokeRoleName:
+    Type: String
+    Default: mdss-spoke-access
+    Description: >-
+      Base name of the roles created by mdss-spoke.yaml in every member account, one per region
+      (<base>-<region>). The hub role may assume only roles with that name pattern, in any account.
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,48}$"
+  HubRoleName:
+    Type: String
+    Default: mdss-hub-instance
+    Description: Name of the IAM role and instance profile created for the MDSS instance.
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
+
+Resources:
+  HubRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref HubRoleName
+      Description: MDSS hub instance role (AWS Built-in package)
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        # Session Manager access without SSH, and the CloudWatch agent for OS and MDSS logs.
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/CloudWatchAgentServerPolicy"
+      Policies:
+        - PolicyName: mdss-assume-spoke-roles
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: AssumeSpokeRolesOnly
+                Effect: Allow
+                Action: sts:AssumeRole
+                Resource: !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}-*"
+        - PolicyName: mdss-read-own-secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadMdssSecrets
+                Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                  - secretsmanager:DescribeSecret
+                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:mdss/*"
+              - Sid: DecryptSecretsThroughSecretsManager
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "secretsmanager.${AWS::Region}.amazonaws.com"
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+        - { Key: "mdss:component", Value: hub }
+
+  HubInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: !Ref HubRoleName
+      Roles: [!Ref HubRole]
+
+Outputs:
+  HubRoleArn:
+    Description: Pass this value as HubRoleArn to every mdss-spoke.yaml stack.
+    Value: !GetAtt HubRole.Arn
+    Export: { Name: !Sub "${AWS::StackName}-HubRoleArn" }
+  HubInstanceProfileName:
+    Description: Attach to the MDSS EC2 instance (aws ec2 associate-iam-instance-profile).
+    Value: !Ref HubInstanceProfile
+    Export: { Name: !Sub "${AWS::StackName}-HubInstanceProfileName" }
+  HubInstanceProfileArn:
+    Value: !GetAtt HubInstanceProfile.Arn

@@ -26,7 +26,11 @@
     default = false
   }
 
-  variable "DEPLOY_MDSS_COSMOSDB" {
+  variable "DEPLOY_MDSS_POSTGRES" {
+    type = bool
+    default = false
+  }
+  variable "DEPLOY_MDSS_REDIS" {
     type = bool
     default = false
   }

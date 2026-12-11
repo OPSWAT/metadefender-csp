@@ -1,0 +1,13 @@
+[
+  { "ParameterKey": "HubRoleArn", "ParameterValue": "arn:aws:iam::111111111111:role/mdss-hub-instance" },
+  { "ParameterKey": "MdssUrl", "ParameterValue": "https://mdss.security.example.com" },
+  { "ParameterKey": "MdssApiKey", "ParameterValue": "REPLACE-WITH-MDSS-API-KEY" },
+  { "ParameterKey": "MdssTlsVerify", "ParameterValue": "true" },
+  { "ParameterKey": "BucketNames", "ParameterValue": "" },
+  { "ParameterKey": "BucketTagKey", "ParameterValue": "mdss:scan" },
+  { "ParameterKey": "BucketTagValue", "ParameterValue": "true" },
+  { "ParameterKey": "PackageBucketName", "ParameterValue": "" },
+  { "ParameterKey": "PackageBucketPrefix", "ParameterValue": "mdss-aws-built-in-" },
+  { "ParameterKey": "RegistrarCodeKey", "ParameterValue": "mdss-aws-built-in/registrar-0123456789ab.zip" },
+  { "ParameterKey": "SpokeRoleName", "ParameterValue": "mdss-spoke-access" }
+]

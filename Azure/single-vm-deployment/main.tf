@@ -1,3 +1,10 @@
+locals {
+  # The managed services belong to MDSS: none of them is created without it
+  mdss_postgres = var.DEPLOY_MDSS && var.DEPLOY_MDSS_POSTGRES
+  mdss_redis    = var.DEPLOY_MDSS && var.DEPLOY_MDSS_REDIS
+  mdss_rabbitmq = var.DEPLOY_MDSS && var.DEPLOY_MDSS_RABBITMQ
+}
+
 module "metadefender_resource_manager" {
     source ="../azure-terraform-modules/resource-manager"
 
@@ -16,7 +23,8 @@ module "metadefender_network" {
   DEPLOY_CORE               = var.DEPLOY_CORE
   DEPLOY_ICAP               = var.DEPLOY_ICAP
   DEPLOY_MDSS               = var.DEPLOY_MDSS
-  DEPLOY_MDSS_COSMOSDB      = var.DEPLOY_MDSS_COSMOSDB
+  DEPLOY_MDSS_POSTGRES      = local.mdss_postgres
+  DEPLOY_MDSS_REDIS         = local.mdss_redis
 }
 
 resource "random_bytes" "apikey" {
@@ -72,32 +80,81 @@ module "metadefender_computing_icap" {
 
 # Metadefender Storage Security resources
 
-module "metadefender_cosmosdb_mdss" {
-  count                          = var.DEPLOY_MDSS_COSMOSDB ? 1 : 0
-  source                         = "../azure-terraform-modules/cosmosdb"
-  RG_NAME                        = var.IMPORT_RG ? var.RG_NAME : module.metadefender_resource_manager.RG_NAME
-  MD_REGION                      = var.MD_REGION
-  SUBNET_ID                      = var.PUBLIC_ENVIRONMENT ? module.metadefender_network.PUB_SUBNET_ID : module.metadefender_network.PRIV_SUBNET_ID
+locals {
+  mdss_rg = var.IMPORT_RG ? var.RG_NAME : module.metadefender_resource_manager.RG_NAME
+
+  # Same keys as the snippet printed by 'mdss -c start -e'; DISABLED_SERVICES leaves the bundled containers out
+  mdss_disabled = compact([local.mdss_postgres ? "postgres" : "", local.mdss_redis ? "redis" : "", local.mdss_rabbitmq ? "rabbitmq" : ""])
+  mdss_settings = length(local.mdss_disabled) == 0 ? tomap({}) : merge(
+    tomap({ DISABLED_SERVICES = join(",", local.mdss_disabled) }),
+    local.mdss_postgres ? tomap({
+      POSTGRES_PASSWORD = module.metadefender_postgres_mdss[0].postgres_password
+      POSTGRESQL_URL    = module.metadefender_postgres_mdss[0].postgresql_url
+    }) : tomap({}),
+    local.mdss_redis ? tomap({
+      CACHE_SERVICE_URI  = module.metadefender_redis_mdss[0].redis_uri
+      CACHE_SERVICE_URL  = module.metadefender_redis_mdss[0].redis_host
+      CACHE_SERVICE_PORT = tostring(module.metadefender_redis_mdss[0].redis_port)
+    }) : tomap({}),
+    local.mdss_rabbitmq ? tomap({
+      RABBITMQ_HOST         = module.metadefender_rabbitmq_mdss[0].rabbitmq_host
+      RABBITMQ_PORT         = "5671"
+      RABBITMQ_DEFAULT_USER = module.metadefender_rabbitmq_mdss[0].rabbitmq_username
+      RABBITMQ_DEFAULT_PASS = module.metadefender_rabbitmq_mdss[0].rabbitmq_password
+      RABBITMQ_URI          = module.metadefender_rabbitmq_mdss[0].rabbitmq_uri
+    }) : tomap({}),
+  )
+}
+
+module "metadefender_postgres_mdss" {
+  count                    = local.mdss_postgres ? 1 : 0
+  source                   = "../azure-terraform-modules/postgres-flexible"
+  RG_NAME                  = local.mdss_rg
+  MD_REGION                = var.MD_REGION
+  VNET_ID                  = module.metadefender_network.VNET_ID
+  SUBNET_ID                = module.metadefender_network.DB_SUBNET_ID
+  MDSS_POSTGRES_SKU_NAME   = var.MDSS_POSTGRES_SKU_NAME
+  MDSS_POSTGRES_STORAGE_MB = var.MDSS_POSTGRES_STORAGE_MB
 
   depends_on = [module.metadefender_network,module.metadefender_resource_manager]
 }
 
+module "metadefender_redis_mdss" {
+  count                        = local.mdss_redis ? 1 : 0
+  source                       = "../azure-terraform-modules/managed-redis"
+  RG_NAME                      = local.mdss_rg
+  MD_REGION                    = var.MD_REGION
+  VNET_ID                      = module.metadefender_network.VNET_ID
+  SUBNET_ID                    = module.metadefender_network.PE_SUBNET_ID
+  MDSS_REDIS_SKU_NAME          = var.MDSS_REDIS_SKU_NAME
+  MDSS_REDIS_HIGH_AVAILABILITY = var.MDSS_REDIS_HIGH_AVAILABILITY
+
+  depends_on = [module.metadefender_network,module.metadefender_resource_manager]
+}
+
+module "metadefender_rabbitmq_mdss" {
+  count                 = local.mdss_rabbitmq ? 1 : 0
+  source                = "../azure-terraform-modules/cloudamqp"
+  ENV_NAME              = var.RG_NAME
+  MDSS_CLOUDAMQP_PLAN   = var.MDSS_CLOUDAMQP_PLAN
+  MDSS_CLOUDAMQP_REGION = var.MDSS_CLOUDAMQP_REGION != "" ? var.MDSS_CLOUDAMQP_REGION : "azure-arm::${var.MD_REGION}"
+}
+
 module "metadefender_computing_mdss" {
-  source                    = "../azure-terraform-modules/computing"
+  source                    = "../azure-terraform-modules/mdss-computing"
   count                     = var.DEPLOY_MDSS ? 1 : 0
   PUBLIC_ENVIRONMENT        = var.PUBLIC_ENVIRONMENT
   APP_NAME                  = "storage-security"
   MD_REGION                 = var.MD_REGION
-  RG_NAME                   = var.IMPORT_RG ? var.RG_NAME : module.metadefender_resource_manager.RG_NAME
+  RG_NAME                   = local.mdss_rg
   APP_PORT                  = var.MDSS_PORT
-  DEPLOY_MDSS               = var.DEPLOY_MDSS
   INSTANCE_TYPE             = var.MDSS_INSTANCE_TYPE
   VM_PWD                    = var.VM_PWD
   OFFER_PRODUCT             = var.OFFER_PRODUCT_MDSS
   SKU                       = var.SKU_MDSS
-  SUBNET_ID                 = var.PUBLIC_ENVIRONMENT ? module.metadefender_network.PUB_SUBNET_ID : module.metadefender_network.PRIV_SUBNET_ID
+  SUBNET_ID                 = module.metadefender_network.PRIV_SUBNET_ID
   NSG_ID                    = module.metadefender_network.NSG_ID
-  DEPLOY_MDSS_COSMOSDB      = var.DEPLOY_MDSS_COSMOSDB
-  MDSS_COSMOSDB_ENDPOINT    = var.DEPLOY_MDSS_COSMOSDB ? module.metadefender_cosmosdb_mdss[0].cosmosdb_endpoint : ""
-  depends_on = [module.metadefender_network,module.metadefender_resource_manager,module.metadefender_cosmosdb_mdss]
+  MDSS_SETTINGS             = local.mdss_settings
+
+  depends_on = [module.metadefender_network,module.metadefender_resource_manager,module.metadefender_postgres_mdss,module.metadefender_redis_mdss,module.metadefender_rabbitmq_mdss]
 }

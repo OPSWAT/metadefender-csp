@@ -128,9 +128,68 @@
     type = bool
     default = true
   }
-  variable "DEPLOY_MDSS_COSMOSDB" {
+  variable "DEPLOY_MDSS_POSTGRES" {
     type = bool
     default = false
+  }
+  variable "DEPLOY_MDSS_REDIS" {
+    type = bool
+    default = false
+  }
+  variable "DEPLOY_MDSS_RABBITMQ" {
+    type = bool
+    default = false
+  }
+  # 16 vCPU and 512 GiB, the General System Requirements minimum for an advanced deployment
+  variable "MDSS_POSTGRES_SKU_NAME" {
+    type    = string
+    default = "GP_Standard_D16ds_v5"
+  }
+  variable "MDSS_POSTGRES_STORAGE_MB" {
+    type    = number
+    default = 524288
+  }
+  variable "MDSS_REDIS_SKU_NAME" {
+    type    = string
+    default = "Balanced_B5"
+  }
+  # A replica on a second node; false = one node, for tests only
+  variable "MDSS_REDIS_HIGH_AVAILABILITY" {
+    type    = bool
+    default = true
+  }
+  variable "MDSS_CLOUDAMQP_PLAN" {
+    type    = string
+    default = "bunny-1"
+  }
+  # CloudAMQP region as <cloud>::<region>, e.g. azure-arm::westeurope; empty = MD_REGION
+  variable "MDSS_CLOUDAMQP_REGION" {
+    type    = string
+    default = ""
+  }
+  variable "CLOUDAMQP_API_KEY" {
+    type      = string
+    default   = ""
+    sensitive = true
+  }
+  # Fixed size: start with one machine, which runs the first-time setup, then raise it
+  variable "NUMBER_INSTANCES_MDSS" {
+    type    = number
+    default = 1
+  }
+  # First-time setup: register the administrator and activate the license. Empty key = set up MDSS by hand.
+  variable "MDSS_ACTIVATION_KEY" {
+    type      = string
+    default   = ""
+    sensitive = true
+  }
+  variable "MDSS_ADMIN_USER" {
+    type    = string
+    default = "admin"
+  }
+  variable "MDSS_ADMIN_EMAIL" {
+    type    = string
+    default = ""
   }
 
   variable "MDSS_PRODUCT_ID" {
@@ -154,4 +213,24 @@
   variable "OFFER_PRODUCT_MDSS" {
     type    = string
     default = ""
+  }
+  # Your own MDSS image (a Compute Gallery image version ID) instead of the Azure Marketplace one; empty uses OFFER_PRODUCT_MDSS and SKU_MDSS
+  variable "MDSS_IMAGE_ID" {
+    type    = string
+    default = ""
+  }
+  # /api/readyz exists from MDSS 4.7.0; use /api/health for older images
+  variable "MDSS_LB_HEALTH_PATH" {
+    type    = string
+    default = "/api/readyz"
+  }
+
+  # MDSS on Spot: instances above MDSS_ON_DEMAND_BASE run on Spot capacity
+  variable "MDSS_SPOT_ENABLED" {
+    type    = bool
+    default = false
+  }
+  variable "MDSS_ON_DEMAND_BASE" {
+    type    = number
+    default = 1
   }

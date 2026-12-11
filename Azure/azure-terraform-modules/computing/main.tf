@@ -19,19 +19,6 @@ data "template_file" "core_icap_user_data" {
   EOT
 }
 
-data "template_file" "mdss_user_data_script" {
-  count = var.DEPLOY_MDSS && var.DEPLOY_MDSS_COSMOSDB ? 1 : 0
-  template = <<-EOT
-    #!/bin/bash
-    %{ if var.DEPLOY_MDSS_COSMOSDB }
-    echo 'MONGO_URL=${var.MDSS_COSMOSDB_ENDPOINT}' >> /etc/mdss/customer.env
-    %{ endif }
-    sudo docker rm -f $(docker ps -a -q)
-    sudo mdss -c start
-    touch /etc/mdss/finished_user_data
-  EOT
-}
-
 ### AUTOSCALING
 resource "azurerm_lb" "vmss" {
   count               = var.AUTOSCALING ? 1 : 0
@@ -58,7 +45,7 @@ resource "azurerm_lb_probe" "vmss" {
   count               = var.AUTOSCALING ? 1 : 0
   loadbalancer_id     = azurerm_lb.vmss[0].id
   name                = "${var.APP_NAME}-running-probe"
-  request_path        = var.DEPLOY_MDSS ? "/" : "/readyz"
+  request_path        = "/readyz"
   protocol            = "Http"
   port                = var.APP_PORT
 }
@@ -84,7 +71,7 @@ resource "azurerm_orchestrated_virtual_machine_scale_set" "Vmss" {
   platform_fault_domain_count = 1
   sku_name                    = var.INSTANCE_TYPE
   instances                   = var.NUMBER_INSTANCES
-  user_data_base64            = var.DEPLOY_CORE || var.DEPLOY_ICAP && !var.LICENSE_AUTOMATION_FUNCTION ? base64encode(data.template_file.core_icap_user_data[0].rendered) : var.DEPLOY_MDSS && var.DEPLOY_MDSS_COSMOSDB ? base64encode(data.template_file.mdss_user_data_script[0].rendered) : null
+  user_data_base64            = var.DEPLOY_CORE || var.DEPLOY_ICAP && !var.LICENSE_AUTOMATION_FUNCTION ? base64encode(data.template_file.core_icap_user_data[0].rendered) : null
 
   os_profile {
     dynamic linux_configuration {
@@ -175,7 +162,7 @@ resource "azurerm_linux_virtual_machine" "singlevm" {
   admin_username        = "mdadmin"
   admin_password        = var.VM_PWD
   disable_password_authentication = false
-  user_data             = var.DEPLOY_CORE || var.DEPLOY_ICAP ? base64encode(data.template_file.core_icap_user_data[0].rendered) : var.DEPLOY_MDSS && var.DEPLOY_MDSS_COSMOSDB ? base64encode(data.template_file.mdss_user_data_script[0].rendered) : null
+  user_data             = var.DEPLOY_CORE || var.DEPLOY_ICAP ? base64encode(data.template_file.core_icap_user_data[0].rendered) : null
 
   plan {
     name      = var.SKU
@@ -210,7 +197,7 @@ resource "azurerm_windows_virtual_machine" "singlevm" {
   
   admin_username        = "mdadmin"
   admin_password        = var.VM_PWD
-  user_data             = var.DEPLOY_CORE || var.DEPLOY_ICAP ? base64encode(data.template_file.core_icap_user_data[0].rendered) : var.DEPLOY_MDSS && var.DEPLOY_MDSS_COSMOSDB ? base64encode(data.template_file.mdss_user_data_script[0].rendered) : null
+  user_data             = var.DEPLOY_CORE || var.DEPLOY_ICAP ? base64encode(data.template_file.core_icap_user_data[0].rendered) : null
 
 
 

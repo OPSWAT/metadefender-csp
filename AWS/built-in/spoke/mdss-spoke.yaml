@@ -1,0 +1,410 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  MetaDefender Storage Security (MDSS) spoke for the AWS Built-in package. Deployed in every
+  member account and region (directly or through the StackSet): a cross-account role the hub MDSS
+  assumes to scan this account's buckets, the MDSS API key in Secrets Manager, a registrar that
+  onboards the selected buckets in the hub over the MDSS REST API and records what it owns in an
+  SSM parameter, and an EventBridge rule plus Lambda that forwards "Object Created" events to the
+  hub for event-based real-time protection.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Hub }
+        Parameters: [HubRoleArn, MdssUrl, MdssApiKey, MdssTlsVerify]
+      - Label: { default: "Buckets to protect (explicit list, or every bucket carrying the tag)" }
+        Parameters: [BucketNames, BucketTagKey, BucketTagValue]
+      - Label: { default: "MDSS placement (optional)" }
+        Parameters: [MdssGroupId, MdssWorkflowId, StorageNamePrefix]
+      - Label: { default: "Package (one bucket, or a per-region bucket prefix)" }
+        Parameters: [PackageBucketName, PackageBucketPrefix, RegistrarCodeKey, SpokeRoleName]
+      - Label: { default: "Private hub (optional, Lambdas inside a VPC)" }
+        Parameters: [LambdaSubnetIds, LambdaSecurityGroupIds]
+
+Parameters:
+  HubRoleArn:
+    Type: String
+    Description: HubRoleArn output of the hub stack. Only this role may assume the spoke role.
+    AllowedPattern: "^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$"
+  MdssUrl:
+    Type: String
+    Description: Base URL of the hub MDSS as reachable from this account's Lambdas, e.g. https://mdss.security.example.com
+    AllowedPattern: "^https://[^/]+$"
+  MdssApiKey:
+    Type: String
+    NoEcho: true
+    Description: MDSS API key with storage, scan and webhook permissions. Stored only in Secrets Manager.
+    MinLength: 8
+  MdssTlsVerify:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Set to false only for a hub with a self-signed certificate in a lab.
+  BucketNames:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: Bucket names in this region to protect. Leave empty to select by tag instead.
+  BucketTagKey:
+    Type: String
+    Default: "mdss:scan"
+  BucketTagValue:
+    Type: String
+    Default: "true"
+  MdssGroupId:
+    Type: String
+    Default: ""
+    Description: MDSS group that receives the storage units. Empty uses the first group.
+  MdssWorkflowId:
+    Type: String
+    Default: ""
+    Description: MDSS workflow for the real-time scan. Empty uses the default workflow.
+  StorageNamePrefix:
+    Type: String
+    Default: "aws-"
+    MaxLength: 20
+    Description: Storage unit names in MDSS are this prefix plus the bucket name.
+  PackageBucketName:
+    Type: String
+    Default: ""
+    Description: Bucket in THIS region holding the registrar code. Leave empty to use PackageBucketPrefix + region instead.
+  PackageBucketPrefix:
+    Type: String
+    Default: ""
+    Description: Prefix of per-region package buckets, e.g. "mdss-aws-built-in-" for mdss-aws-built-in-eu-central-1. Lambda code must live in the function's region.
+  RegistrarCodeKey:
+    Type: String
+    Description: Object key of the registrar zip as printed by tests/publish.sh (content-hashed, so a new build is a new key and a stack update picks it up).
+    AllowedPattern: "^.+\\.zip$"
+  SpokeRoleName:
+    Type: String
+    Default: mdss-spoke-access
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,48}$"
+    Description: Base name of the spoke role; the region is appended because IAM role names are account-global. Must match the hub stack.
+  LambdaSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: Subnets for the Lambdas when the hub is only reachable inside a VPC. Needs S3, SSM and Secrets Manager endpoints or NAT.
+  LambdaSecurityGroupIds:
+    Type: CommaDelimitedList
+    Default: ""
+
+Conditions:
+  InVpc: !Not [!Equals [!Join ["", !Ref LambdaSubnetIds], ""]]
+  UseBucketPrefix: !Equals [!Ref PackageBucketName, ""]
+
+Resources:
+  # ------------------------------------------------------------------ the role the hub assumes
+  # Bucket-level access is an inline policy named "mdss-selected-buckets" that the registrar
+  # writes with the exact ARNs of the buckets it selected, so the role never carries a wildcard
+  # on objects. The static part below is discovery and KMS only. One role per region, because
+  # IAM role names are account-global and each regional registrar manages its own policy.
+  SpokeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${SpokeRoleName}-${AWS::Region}"
+      Description: Assumed by the MDSS hub to scan and remediate this account's selected buckets in this region.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { AWS: !Ref HubRoleArn }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: mdss-bucket-discovery
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListAccountBuckets
+                Effect: Allow
+                Action: [s3:ListAllMyBuckets, s3:GetBucketLocation]
+                Resource: "*"
+              - Sid: EncryptedBuckets
+                Effect: Allow
+                Action: [kms:Decrypt, kms:GenerateDataKey, kms:DescribeKey]
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "s3.${AWS::Region}.amazonaws.com"
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+        - { Key: "mdss:component", Value: spoke }
+
+  # ------------------------------------------------------------------ MDSS API key (Secrets Manager)
+  ApiKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub "mdss/spoke/${AWS::StackName}/api-key"
+      Description: MDSS API key used by the spoke Lambdas to call the hub.
+      SecretString: !Sub '{"apiKey":"${MdssApiKey}"}'
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+
+  # ------------------------------------------------------------------ Lambda execution role
+  LambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "mdss-spoke-lambda-${AWS::Region}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        - !If
+          - InVpc
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
+      Policies:
+        - PolicyName: mdss-spoke-lambda
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadApiKey
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref ApiKeySecret
+              - Sid: Registry
+                Effect: Allow
+                Action: [ssm:GetParameter, ssm:PutParameter, ssm:DeleteParameter, ssm:AddTagsToResource]
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/mdss/spoke/${AWS::StackName}/*"
+              - Sid: SelectBuckets
+                Effect: Allow
+                Action: [s3:ListAllMyBuckets, s3:GetBucketLocation, s3:GetBucketTagging, tag:GetResources]
+                Resource: "*"
+              - Sid: EnableEventBridgeOnBuckets
+                Effect: Allow
+                Action: [s3:GetBucketNotification, s3:PutBucketNotification]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::*"
+              - Sid: ScopeSpokeRoleToSelectedBuckets
+                Effect: Allow
+                Action: [iam:PutRolePolicy, iam:DeleteRolePolicy, iam:GetRolePolicy]
+                Resource: !GetAtt SpokeRole.Arn
+              - Sid: DeadLetter
+                Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt DeadLetterQueue.Arn
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+
+  # ------------------------------------------------------------------ log groups (managed, so they are deleted with the stack)
+  RegistrarLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/mdss-spoke-registrar-${AWS::Region}"
+      RetentionInDays: 30
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+
+  ForwarderLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/mdss-spoke-forwarder-${AWS::Region}"
+      RetentionInDays: 30
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+
+  # ------------------------------------------------------------------ registrar (custom resource)
+  RegistrarFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: RegistrarLogGroup
+    Properties:
+      FunctionName: !Sub "mdss-spoke-registrar-${AWS::Region}"
+      Description: Registers this account's selected buckets in the hub MDSS (custom resource).
+      Runtime: python3.12
+      Handler: registrar.handler
+      Role: !GetAtt LambdaRole.Arn
+      Timeout: 300
+      MemorySize: 256
+      Code:
+        S3Bucket: !If [UseBucketPrefix, !Sub "${PackageBucketPrefix}${AWS::Region}", !Ref PackageBucketName]
+        S3Key: !Ref RegistrarCodeKey
+      VpcConfig: !If
+        - InVpc
+        - { SubnetIds: !Ref LambdaSubnetIds, SecurityGroupIds: !Ref LambdaSecurityGroupIds }
+        - !Ref AWS::NoValue
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+
+  Registration:
+    Type: Custom::MdssStorage
+    Properties:
+      ServiceToken: !GetAtt RegistrarFunction.Arn
+      MdssUrl: !Ref MdssUrl
+      SecretArn: !Ref ApiKeySecret
+      TlsVerify: !Ref MdssTlsVerify
+      SpokeRoleArn: !GetAtt SpokeRole.Arn
+      SpokeRoleName: !Ref SpokeRole
+      AwsAccountId: !Ref AWS::AccountId
+      RegistryParameter: !Sub "/mdss/spoke/${AWS::StackName}/registry"
+      BucketNames: !Ref BucketNames
+      BucketTagKey: !Ref BucketTagKey
+      BucketTagValue: !Ref BucketTagValue
+      GroupId: !Ref MdssGroupId
+      WorkflowId: !Ref MdssWorkflowId
+      StorageNamePrefix: !Ref StorageNamePrefix
+      # A new registrar build (new key) re-runs the registration so its reconciliation applies.
+      RegistrarCodeKey: !Ref RegistrarCodeKey
+
+  # ------------------------------------------------------------------ forwarder (EventBridge -> MDSS webhook)
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "mdss-spoke-forwarder-dlq-${AWS::Region}"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+
+  ForwarderFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: ForwarderLogGroup
+    Properties:
+      FunctionName: !Sub "mdss-spoke-forwarder-${AWS::Region}"
+      Description: Forwards S3 Object Created events of registered buckets to the MDSS real-time webhook.
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt LambdaRole.Arn
+      Timeout: 30
+      MemorySize: 128
+      DeadLetterConfig: { TargetArn: !GetAtt DeadLetterQueue.Arn }
+      Environment:
+        Variables:
+          MDSS_URL: !Ref MdssUrl
+          SECRET_ARN: !Ref ApiKeySecret
+          TLS_VERIFY: !Ref MdssTlsVerify
+          REGISTRY_PARAM: !GetAtt Registration.RegistryParameter
+      VpcConfig: !If
+        - InVpc
+        - { SubnetIds: !Ref LambdaSubnetIds, SecurityGroupIds: !Ref LambdaSecurityGroupIds }
+        - !Ref AWS::NoValue
+      Code:
+        ZipFile: |
+          import json, os, ssl, time, urllib.request, urllib.parse, urllib.error
+          import boto3
+
+          TTL = 300
+          CACHE = {"key": None, "key_at": 0.0, "map": {}, "map_at": 0.0}
+          CTX = ssl.create_default_context()
+          if os.environ.get("TLS_VERIFY", "true").lower() != "true":
+              CTX.check_hostname = False
+              CTX.verify_mode = ssl.CERT_NONE
+
+
+          def api_key(force=False):
+              if force or CACHE["key"] is None or time.time() - CACHE["key_at"] > TTL:
+                  v = boto3.client("secretsmanager").get_secret_value(SecretId=os.environ["SECRET_ARN"])["SecretString"]
+                  try:
+                      CACHE["key"] = json.loads(v).get("apiKey", v)
+                  except ValueError:
+                      CACHE["key"] = v
+                  CACHE["key_at"] = time.time()
+              return CACHE["key"]
+
+
+          def storage_map(force=False):
+              if force or time.time() - CACHE["map_at"] > TTL:
+                  try:
+                      reg = json.loads(boto3.client("ssm").get_parameter(Name=os.environ["REGISTRY_PARAM"])["Parameter"]["Value"])
+                      CACHE["map"] = {b: e.get("storageClientId") for b, e in reg.get("buckets", {}).items()}
+                  except Exception as exc:  # noqa: BLE001 - keep the last map when the registry is briefly unavailable
+                      print(json.dumps({"warning": f"registry read failed: {exc}"}))
+                  CACHE["map_at"] = time.time()
+              return CACHE["map"]
+
+
+          def records(event):
+              if "Records" in event:  # classic S3 notification
+                  for r in event["Records"]:
+                      r["s3"]["object"]["key"] = urllib.parse.unquote_plus(r["s3"]["object"]["key"])
+                      yield r["s3"]["bucket"]["name"], r
+                  return
+              d = event.get("detail", {})
+              if event.get("source") != "aws.s3" or "bucket" not in d:
+                  return
+              b, o = d["bucket"]["name"], d.get("object", {})
+              yield b, {"eventVersion": "2.1", "eventSource": "aws:s3", "awsRegion": event.get("region"),
+                        "eventTime": event.get("time"), "eventName": "ObjectCreated:" + d.get("reason", "Put").replace(" ", ""),
+                        "s3": {"s3SchemaVersion": "1.0", "bucket": {"name": b, "arn": "arn:aws:s3:::" + b},
+                               "object": {"key": o.get("key"), "size": o.get("size"), "eTag": o.get("etag"),
+                                          "versionId": o.get("version-id"), "sequencer": o.get("sequencer")}}}
+
+
+          def post(cid, rec, key):
+              body = json.dumps({"storageClientId": cid, "metadata": json.dumps(rec)}).encode()
+              req = urllib.request.Request(os.environ["MDSS_URL"].rstrip("/") + "/api/webhook/realtime", data=body, method="POST")
+              req.add_header("ApiKey", key)
+              req.add_header("Content-Type", "application/json")
+              with urllib.request.urlopen(req, context=CTX, timeout=30) as resp:
+                  return resp.status, resp.read().decode("utf-8", "replace")[:300]
+
+
+          def handler(event, context):
+              sent = 0
+              for bucket, rec in records(event):
+                  cid = storage_map().get(bucket) or storage_map(force=True).get(bucket)
+                  if not cid:
+                      continue
+                  try:
+                      status, body = post(cid, rec, api_key())
+                  except urllib.error.HTTPError as e:
+                      if e.code not in (401, 403):
+                          raise
+                      status, body = post(cid, rec, api_key(force=True))  # key rotated: refresh once and retry
+                  print(json.dumps({"bucket": bucket, "key": rec["s3"]["object"]["key"], "status": status, "response": body}))
+                  sent += 1
+              return {"forwarded": sent}
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+
+  ObjectCreatedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "mdss-spoke-object-created-${AWS::Region}"
+      Description: S3 Object Created events of this account, filtered to registered buckets by the forwarder.
+      State: ENABLED
+      EventPattern:
+        source: [aws.s3]
+        detail-type: [Object Created]
+      Targets:
+        - Id: forwarder
+          Arn: !GetAtt ForwarderFunction.Arn
+          RetryPolicy: { MaximumRetryAttempts: 8, MaximumEventAgeInSeconds: 3600 }
+          DeadLetterConfig: { Arn: !GetAtt DeadLetterQueue.Arn }
+
+  ForwarderInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ForwarderFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt ObjectCreatedRule.Arn
+
+  DeadLetterQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref DeadLetterQueue]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: events.amazonaws.com }
+            Action: sqs:SendMessage
+            Resource: !GetAtt DeadLetterQueue.Arn
+            Condition:
+              ArnEquals: { "aws:SourceArn": !GetAtt ObjectCreatedRule.Arn }
+
+Outputs:
+  SpokeRoleArn:
+    Value: !GetAtt SpokeRole.Arn
+  RegisteredBuckets:
+    Description: Buckets registered in the hub MDSS by this stack (truncated when long; the registry has the full list).
+    Value: !GetAtt Registration.BucketNames
+  RegistryParameter:
+    Description: SSM parameter holding what this stack registered (bucket, storage id, client id, scan id).
+    Value: !GetAtt Registration.RegistryParameter
+  ForwarderFunctionArn:
+    Value: !GetAtt ForwarderFunction.Arn
+  DeadLetterQueueUrl:
+    Value: !Ref DeadLetterQueue

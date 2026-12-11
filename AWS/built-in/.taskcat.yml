@@ -1,0 +1,33 @@
+# taskcat configuration for the AWS Built-in review of the MDSS package.
+# Run tests/publish.sh in every test region first (it prints RegistrarCodeKey; the key is the same
+# in each regional bucket because it is content-hashed), then: taskcat test run
+project:
+  name: mdss-aws-built-in
+  regions:
+    - eu-central-1
+    - us-east-1
+  package_lambda: false
+tests:
+  hub-iam:
+    # IAM role and instance profile names are account-global: one region only
+    template: hub/mdss-hub-iam.yaml
+    regions: [eu-central-1]
+    parameters:
+      SpokeRoleName: taskcat-mdss-spoke-access
+      HubRoleName: taskcat-mdss-hub-instance
+  stackset-roles:
+    template: stackset/self-managed-roles.yaml
+    regions: [eu-central-1]
+    parameters:
+      PackageBucketName: $[taskcat_getval_PackageBucketName]
+  spoke:
+    template: spoke/mdss-spoke.yaml
+    parameters:
+      HubRoleArn: $[taskcat_getval_HubRoleArn]
+      MdssUrl: $[taskcat_getval_MdssUrl]
+      MdssApiKey: $[taskcat_getval_MdssApiKey]
+      MdssTlsVerify: "true"
+      PackageBucketPrefix: $[taskcat_getval_PackageBucketPrefix]
+      RegistrarCodeKey: $[taskcat_getval_RegistrarCodeKey]
+      SpokeRoleName: taskcat-mdss-spoke-access
+      StorageNamePrefix: taskcat-

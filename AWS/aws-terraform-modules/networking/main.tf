@@ -154,13 +154,13 @@ resource "aws_vpc_security_group_ingress_rule" "allow_amazonmq_port" {
   ip_protocol       = "TCP"
   to_port           = 5671
 }
-resource "aws_vpc_security_group_ingress_rule" "allow_documentdb_port" {
-  count             = var.DEPLOY_MDSS_DOCUMENTDB == true ? 1 : 0
+resource "aws_vpc_security_group_ingress_rule" "allow_postgres_port" {
+  count             = var.DEPLOY_MDSS_POSTGRES == true ? 1 : 0
   security_group_id = aws_security_group.allow_core_icap_mdss.id
   cidr_ipv4         = var.VPC_CIDR
-  from_port         = 27017
+  from_port         = 5432
   ip_protocol       = "TCP"
-  to_port           = 27017
+  to_port           = 5432
 }
 resource "aws_vpc_security_group_ingress_rule" "allow_elasticache_port" {
   count             = var.DEPLOY_MDSS_ELASTICACHE == true ? 1 : 0

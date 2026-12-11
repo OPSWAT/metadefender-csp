@@ -1,0 +1,134 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Deploys the MDSS spoke (mdss-spoke.yaml) to every account of the chosen organizational units as
+  a service-managed CloudFormation StackSet with automatic deployment, so accounts that join an OU
+  later are onboarded without manual work. Run from the Organizations management account or a
+  delegated administrator. One StackSet carries one set of spoke parameters; use several StackSets
+  (per OU, per region group) when accounts need different VPC settings or bucket lists.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Targets }
+        Parameters: [OrganizationalUnitIds, Regions, CallAs]
+      - Label: { default: "Spoke template and package (per-region buckets: <prefix><region>)" }
+        Parameters: [SpokeTemplateUrl, PackageBucketPrefix, PackageBucketName, RegistrarCodeKey]
+      - Label: { default: "Spoke parameters (passed to every account)" }
+        Parameters: [HubRoleArn, MdssUrl, MdssApiKey, MdssTlsVerify, BucketTagKey, BucketTagValue, SpokeRoleName, LambdaSubnetIds, LambdaSecurityGroupIds]
+      - Label: { default: Rollout }
+        Parameters: [MaxConcurrentPercentage, FailureTolerancePercentage]
+
+Parameters:
+  OrganizationalUnitIds:
+    Type: CommaDelimitedList
+    Description: OU IDs (ou-xxxx-xxxxxxxx) or the root ID (r-xxxx) whose accounts receive the spoke.
+  Regions:
+    Type: CommaDelimitedList
+    Description: Regions to deploy the spoke in, for example eu-central-1,us-east-1. One spoke per account and region; a package bucket must exist in each.
+  CallAs:
+    Type: String
+    Default: SELF
+    AllowedValues: [SELF, DELEGATED_ADMIN]
+    Description: SELF from the management account, DELEGATED_ADMIN from a delegated administrator account.
+  SpokeTemplateUrl:
+    Type: String
+    Description: HTTPS S3 URL of mdss-spoke.yaml, readable by CloudFormation in every target account (bucket policy for the organization).
+    AllowedPattern: "^https://.+\\.yaml$"
+  PackageBucketPrefix:
+    Type: String
+    Default: ""
+    Description: Prefix of the per-region package buckets, e.g. "mdss-aws-built-in-"; each spoke reads registrar code from <prefix><its region>. Required for several regions.
+  PackageBucketName:
+    Type: String
+    Default: ""
+    Description: Single package bucket, only for a single-region deployment in that bucket's region. Leave empty when PackageBucketPrefix is set.
+  RegistrarCodeKey:
+    Type: String
+    Description: Object key of the registrar zip as printed by tests/publish.sh (same key in every regional bucket).
+    AllowedPattern: "^.+\\.zip$"
+  HubRoleArn:
+    Type: String
+    Description: HubRoleArn output of the hub stack.
+    AllowedPattern: "^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$"
+  MdssUrl:
+    Type: String
+    Description: Base URL of the hub MDSS reachable from the spoke Lambdas, for example https://mdss.security.example.com.
+    AllowedPattern: "^https://[^/]+$"
+  MdssApiKey:
+    Type: String
+    NoEcho: true
+    Description: MDSS API key with storage, scan and webhook permissions. Stored in Secrets Manager in every spoke account.
+  MdssTlsVerify:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+  BucketTagKey:
+    Type: String
+    Default: "mdss:scan"
+  BucketTagValue:
+    Type: String
+    Default: "true"
+  SpokeRoleName:
+    Type: String
+    Default: mdss-spoke-access
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,48}$"
+  LambdaSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: Subnet IDs for the spoke Lambdas when the hub is reachable only inside a VPC. Subnet IDs are account-specific, so a StackSet with this set must target accounts that share them (for example one StackSet per account or per shared-VPC OU); otherwise leave empty.
+  LambdaSecurityGroupIds:
+    Type: CommaDelimitedList
+    Default: ""
+  MaxConcurrentPercentage:
+    Type: Number
+    Default: 25
+    MinValue: 1
+    MaxValue: 100
+  FailureTolerancePercentage:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    MaxValue: 100
+
+Resources:
+  SpokeStackSet:
+    Type: AWS::CloudFormation::StackSet
+    Properties:
+      StackSetName: !Sub "${AWS::StackName}-mdss-spoke"
+      Description: MDSS spoke in every account of the targeted organizational units.
+      PermissionModel: SERVICE_MANAGED
+      CallAs: !Ref CallAs
+      Capabilities: [CAPABILITY_NAMED_IAM]
+      AutoDeployment:
+        Enabled: true
+        RetainStacksOnAccountRemoval: false
+      ManagedExecution: { Active: true }
+      OperationPreferences:
+        RegionConcurrencyType: PARALLEL
+        MaxConcurrentPercentage: !Ref MaxConcurrentPercentage
+        FailureTolerancePercentage: !Ref FailureTolerancePercentage
+      TemplateURL: !Ref SpokeTemplateUrl
+      Parameters:
+        - { ParameterKey: HubRoleArn, ParameterValue: !Ref HubRoleArn }
+        - { ParameterKey: MdssUrl, ParameterValue: !Ref MdssUrl }
+        - { ParameterKey: MdssApiKey, ParameterValue: !Ref MdssApiKey }
+        - { ParameterKey: MdssTlsVerify, ParameterValue: !Ref MdssTlsVerify }
+        - { ParameterKey: BucketTagKey, ParameterValue: !Ref BucketTagKey }
+        - { ParameterKey: BucketTagValue, ParameterValue: !Ref BucketTagValue }
+        - { ParameterKey: SpokeRoleName, ParameterValue: !Ref SpokeRoleName }
+        - { ParameterKey: PackageBucketPrefix, ParameterValue: !Ref PackageBucketPrefix }
+        - { ParameterKey: PackageBucketName, ParameterValue: !Ref PackageBucketName }
+        - { ParameterKey: RegistrarCodeKey, ParameterValue: !Ref RegistrarCodeKey }
+        - { ParameterKey: LambdaSubnetIds, ParameterValue: !Join [",", !Ref LambdaSubnetIds] }
+        - { ParameterKey: LambdaSecurityGroupIds, ParameterValue: !Join [",", !Ref LambdaSecurityGroupIds] }
+      StackInstancesGroup:
+        - DeploymentTargets:
+            OrganizationalUnitIds: !Ref OrganizationalUnitIds
+          Regions: !Ref Regions
+      Tags:
+        - { Key: "mdss:managed", Value: "true" }
+        - { Key: "mdss:component", Value: spoke-stackset }
+
+Outputs:
+  StackSetId:
+    Value: !Ref SpokeStackSet

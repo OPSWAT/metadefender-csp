@@ -1,0 +1,20 @@
+[
+  { "ParameterKey": "OrganizationalUnitIds", "ParameterValue": "ou-abcd-11111111,ou-abcd-22222222" },
+  { "ParameterKey": "Regions", "ParameterValue": "eu-central-1,us-east-1" },
+  { "ParameterKey": "CallAs", "ParameterValue": "DELEGATED_ADMIN" },
+  { "ParameterKey": "SpokeTemplateUrl", "ParameterValue": "https://mdss-aws-built-in-eu-central-1.s3.eu-central-1.amazonaws.com/mdss-aws-built-in/mdss-spoke.yaml" },
+  { "ParameterKey": "PackageBucketPrefix", "ParameterValue": "mdss-aws-built-in-" },
+  { "ParameterKey": "PackageBucketName", "ParameterValue": "" },
+  { "ParameterKey": "RegistrarCodeKey", "ParameterValue": "mdss-aws-built-in/registrar-0123456789ab.zip" },
+  { "ParameterKey": "LambdaSubnetIds", "ParameterValue": "" },
+  { "ParameterKey": "LambdaSecurityGroupIds", "ParameterValue": "" },
+  { "ParameterKey": "HubRoleArn", "ParameterValue": "arn:aws:iam::111111111111:role/mdss-hub-instance" },
+  { "ParameterKey": "MdssUrl", "ParameterValue": "https://mdss.security.example.com" },
+  { "ParameterKey": "MdssApiKey", "ParameterValue": "REPLACE-WITH-MDSS-API-KEY" },
+  { "ParameterKey": "MdssTlsVerify", "ParameterValue": "true" },
+  { "ParameterKey": "BucketTagKey", "ParameterValue": "mdss:scan" },
+  { "ParameterKey": "BucketTagValue", "ParameterValue": "true" },
+  { "ParameterKey": "SpokeRoleName", "ParameterValue": "mdss-spoke-access" },
+  { "ParameterKey": "MaxConcurrentPercentage", "ParameterValue": "25" },
+  { "ParameterKey": "FailureTolerancePercentage", "ParameterValue": "0" }
+]

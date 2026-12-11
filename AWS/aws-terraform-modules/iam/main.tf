@@ -19,12 +19,12 @@ resource "aws_iam_role" "ec2_secrets_manager_role" {
   })
 }
 
-# DocumentDB Policy
+# PostgreSQL policy
 
-resource "aws_iam_policy" "secrets_manager_policy_mdss_docudb" {
-  count       = var.DEPLOY_MDSS_DOCUMENTDB ? 1 : 0
-  name        = "${var.ENV_NAME}-${var.APP_NAME}-documentdb-secrets-manager-policy"
-  description = "Policy granting access to AWS Secrets Manager for MDSS DccumentDB"
+resource "aws_iam_policy" "secrets_manager_policy_mdss_postgres" {
+  count       = var.DEPLOY_MDSS_POSTGRES ? 1 : 0
+  name        = "${var.ENV_NAME}-${var.APP_NAME}-postgres-secrets-manager-policy"
+  description = "Policy granting access to AWS Secrets Manager for MDSS PostgreSQL"
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -35,16 +35,16 @@ resource "aws_iam_policy" "secrets_manager_policy_mdss_docudb" {
           "secretsmanager:DescribeSecret"
         ]
         Effect   = "Allow"
-        Resource = "${var.MDSS_DOCUDB_ARN}"
+        Resource = "${var.MDSS_POSTGRES_ARN}"
       }
     ]
   })
 }
 
-resource "aws_iam_role_policy_attachment" "attach_secrets_manager_policy_mdss_docudb" {
-  count      = var.DEPLOY_MDSS_DOCUMENTDB ? 1 : 0
+resource "aws_iam_role_policy_attachment" "attach_secrets_manager_policy_mdss_postgres" {
+  count      = var.DEPLOY_MDSS_POSTGRES ? 1 : 0
   role       = aws_iam_role.ec2_secrets_manager_role.name
-  policy_arn = aws_iam_policy.secrets_manager_policy_mdss_docudb[0].arn
+  policy_arn = aws_iam_policy.secrets_manager_policy_mdss_postgres[0].arn
 }
 
 # AmazonMQ policy
@@ -101,6 +101,59 @@ resource "aws_iam_role_policy_attachment" "attach_secrets_manager_policy_mdss_el
   count      = var.DEPLOY_MDSS_ELASTICACHE ? 1 : 0
   role       = aws_iam_role.ec2_secrets_manager_role.name
   policy_arn = aws_iam_policy.secrets_manager_policy_mdss_elasticache[0].arn
+}
+
+# First-time setup policy
+
+resource "aws_iam_policy" "secrets_manager_policy_mdss_onboarding" {
+  count       = var.DEPLOY_MDSS_ONBOARDING ? 1 : 0
+  name        = "${var.ENV_NAME}-${var.APP_NAME}-onboarding-secrets-manager-policy"
+  description = "Policy granting access to AWS Secrets Manager for the MDSS first-time setup"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = [
+          "secretsmanager:GetSecretValue",
+          "secretsmanager:DescribeSecret"
+        ]
+        Effect   = "Allow"
+        Resource = "${var.MDSS_ONBOARDING_ARN}"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "attach_secrets_manager_policy_mdss_onboarding" {
+  count      = var.DEPLOY_MDSS_ONBOARDING ? 1 : 0
+  role       = aws_iam_role.ec2_secrets_manager_role.name
+  policy_arn = aws_iam_policy.secrets_manager_policy_mdss_onboarding[0].arn
+}
+
+# Health report policy
+
+resource "aws_iam_policy" "instance_health_policy_mdss" {
+  count       = var.HEALTH_REPORT_ASG_NAME != "" ? 1 : 0
+  name        = "${var.ENV_NAME}-${var.APP_NAME}-instance-health-policy"
+  description = "Policy letting an MDSS instance report itself unhealthy to its AutoScaling group"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action   = "autoscaling:SetInstanceHealth"
+        Effect   = "Allow"
+        Resource = "arn:aws:autoscaling:*:*:autoScalingGroup:*:autoScalingGroupName/${var.HEALTH_REPORT_ASG_NAME}"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "attach_instance_health_policy_mdss" {
+  count      = var.HEALTH_REPORT_ASG_NAME != "" ? 1 : 0
+  role       = aws_iam_role.ec2_secrets_manager_role.name
+  policy_arn = aws_iam_policy.instance_health_policy_mdss[0].arn
 }
 
 resource "aws_iam_instance_profile" "ec2_instance_profile" {
